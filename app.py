@@ -47,6 +47,7 @@ def init_state() -> None:
     st.session_state.setdefault("search", None)
     st.session_state.setdefault("quotes", [])
     st.session_state.setdefault("live_results", None)
+    st.session_state.setdefault("live_request_key", None)
 
 
 init_state()
@@ -207,6 +208,7 @@ with search_tab:
                 "route": f"{origin.strip()} → {destination.strip()}",
             }
             st.session_state.live_results = None
+            st.session_state.live_request_key = None
             st.success("Route saved. Choose the matching cities below, then search live fares.")
 
     current = st.session_state.search
@@ -238,29 +240,44 @@ with search_tab:
                 origin_labels = {location_label(item): item for item in origin_suggestions}
                 destination_labels = {location_label(item): item for item in destination_suggestions}
                 selected_origin_label = location_columns[0].selectbox(
-                    "Departure city / airport", list(origin_labels), key="serpapi_origin_choice"
+                    "Departure city / airport",
+                    list(origin_labels),
+                    key=f"serpapi_origin_choice_{current['origin']}",
                 )
                 selected_destination_label = location_columns[1].selectbox(
-                    "Arrival city / airport", list(destination_labels), key="serpapi_destination_choice"
+                    "Arrival city / airport",
+                    list(destination_labels),
+                    key=f"serpapi_destination_choice_{current['destination']}",
+                )
+                selected_origin_id = str(origin_labels[selected_origin_label].get("id", ""))
+                selected_destination_id = str(destination_labels[selected_destination_label].get("id", ""))
+                request_key = (
+                    selected_origin_id,
+                    selected_destination_id,
+                    current["depart"].isoformat(),
+                    current["return"].isoformat() if current["return"] else "one-way",
+                    current["adults"],
+                    current["children"],
+                    current["cabin"],
                 )
 
                 if st.button("Search live flight prices", type="primary", use_container_width=True):
-                    origin_id = str(origin_labels[selected_origin_label].get("id", ""))
-                    destination_id = str(destination_labels[selected_destination_label].get("id", ""))
-                    if not origin_id or not destination_id:
+                    if not selected_origin_id or not selected_destination_id:
                         st.error("The selected location did not include a usable airport or city code.")
                     else:
                         try:
                             with st.spinner("Searching Google Flights prices..."):
                                 st.session_state.live_results = search_live_flights(
-                                    current, origin_id, destination_id, api_key
+                                    current, selected_origin_id, selected_destination_id, api_key
                                 )
+                                st.session_state.live_request_key = request_key
                         except ValueError as exc:
                             st.session_state.live_results = None
+                            st.session_state.live_request_key = None
                             st.error(str(exc))
 
                 live_results = st.session_state.live_results
-                if live_results:
+                if live_results and st.session_state.live_request_key == request_key:
                     offers = live_results.get("best_flights", []) + live_results.get("other_flights", [])
                     offers = sorted(
                         [offer for offer in offers if isinstance(offer.get("price"), (int, float))],
