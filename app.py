@@ -76,8 +76,10 @@ def serpapi_get(params: dict[str, object], api_key: str) -> dict:
     except requests.HTTPError as exc:
         if response.status_code == 429:
             raise ValueError("The SerpApi monthly search limit may have been reached.") from exc
-        if response.status_code in (401, 403):
-            raise ValueError("SerpApi did not accept the API key. Check the Streamlit secret.") from exc
+        if response.status_code == 401:
+            raise ValueError("SerpApi rejected the API key. Check that Streamlit Secrets contains the correct key from your SerpApi account.") from exc
+        if response.status_code == 403:
+            raise ValueError("SerpApi returned 403 Forbidden: this account or API key is not allowed to run this request. Check that the key belongs to your upgraded account and that the account is active.") from exc
         raise ValueError("SerpApi could not complete the request. Please try again later.") from exc
     except requests.RequestException as exc:
         raise ValueError("Could not connect to SerpApi. Please try again later.") from exc
