@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from html import escape
 import os
 from urllib.parse import quote_plus, urlparse
 
@@ -327,6 +328,9 @@ with search_tab:
                     if not offers:
                         st.warning("No flight prices were returned for this route and date. Try another date or airport.")
                     else:
+                        google_flights_url = live_results.get("search_metadata", {}).get("google_flights_url")
+                        if urlparse(str(google_flights_url or "")).hostname not in {"google.com", "www.google.com"}:
+                            google_flights_url = None
                         st.markdown(f"#### {len(offers)} flight options · lowest fare first")
                         for offer_index, offer in enumerate(offers):
                             segments = offer.get("flights", [])
@@ -403,19 +407,27 @@ with search_tab:
                                                 label = f"{booking_option['label']}: {booking_option['seller']}"
                                                 if isinstance(price, (int, float)):
                                                     label += f" · PKR {price:,.0f}"
-                                                st.link_button(
-                                                    label,
-                                                    booking_option["url"],
-                                                    key=f"open_booking_{offer_index}_{option_index}",
-                                                    use_container_width=True,
+                                                st.markdown(
+                                                    '<a href="' + escape(booking_option["url"], quote=True) + '" target="_self" '
+                                                    'style="display:block;text-align:center;padding:.65rem 1rem;margin-top:.4rem;'
+                                                    'border:1px solid #117c78;border-radius:.5rem;color:#117c78;font-weight:600;">'
+                                                    + escape(label) + '</a>',
+                                                    unsafe_allow_html=True,
                                                 )
                                         else:
                                             st.info("No direct seller booking link was returned for this fare. Use the Google Flights results link below to continue.")
                                 else:
                                     st.caption("No direct booking link was provided for this fare.")
-                        google_flights_url = live_results.get("search_metadata", {}).get("google_flights_url")
+                                if google_flights_url:
+                                    st.markdown(
+                                        '<a href="' + escape(google_flights_url, quote=True) + '" target="_self" '
+                                        'style="display:block;text-align:center;padding:.65rem 1rem;margin-top:.5rem;'
+                                        'border:1px solid #117c78;border-radius:.5rem;color:#117c78;font-weight:600;">'
+                                        'Open these flights in Google Flights</a>',
+                                        unsafe_allow_html=True,
+                                    )
                         if google_flights_url:
-                            st.link_button("Open these results in Google Flights", google_flights_url, use_container_width=True)
+                            st.caption("Google Flights opens the matching route and dates. Select the same airline and times there, then continue to the seller to finish booking.")
                         st.warning("Prices and seats can change. Confirm the final fare, baggage, taxes, and booking terms with your supplier before quoting or buying.")
 
         st.link_button(
