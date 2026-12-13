@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from html import escape
 import os
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import urlparse
 
 import requests
 import streamlit as st
@@ -258,11 +258,6 @@ with search_tab:
     current = st.session_state.search
     if current:
         return_text = f" returning {current['return'].strftime('%d %b %Y')}" if current["return"] else " one-way"
-        search_query = (
-            f"Flights from {current['origin']} to {current['destination']} on "
-            f"{current['depart'].strftime('%d %b %Y')}{return_text}; "
-            f"{current['adults']} adults, {current['children']} children, {current['cabin']}"
-        )
         st.markdown(f"**Current request:** {current['route']} · {current['depart'].strftime('%d %b %Y')}{return_text}")
         api_key = get_serpapi_key()
         if not api_key:
@@ -330,15 +325,14 @@ with search_tab:
                     if not offers:
                         st.warning("No flight prices were returned for this route and date. Try another date or airport.")
                     else:
-                        google_query = (
-                            f"Flights from {selected_origin_id} to {selected_destination_id} "
-                            f"on {current['depart'].isoformat()}"
-                        )
-                        if current["return"]:
-                            google_query += f" returning {current['return'].isoformat()}"
-                        google_flights_url = (
-                            "https://www.google.com/travel/flights?q=" + quote_plus(google_query)
-                        )
+                        google_flights_url = live_results.get("search_metadata", {}).get("google_flights_url")
+                        parsed_flights_url = urlparse(str(google_flights_url or ""))
+                        if (
+                            parsed_flights_url.scheme != "https"
+                            or parsed_flights_url.hostname not in {"google.com", "www.google.com"}
+                            or not parsed_flights_url.path.startswith("/travel/flights")
+                        ):
+                            google_flights_url = None
                         st.markdown(f"#### {len(offers)} flight options · lowest fare first")
                         for offer_index, offer in enumerate(offers):
                             segments = offer.get("flights", [])
@@ -440,7 +434,7 @@ with search_tab:
 
         st.link_button(
             "Open Google Flights search",
-            "https://www.google.com/travel/flights?q=" + quote_plus(search_query),
+            "https://www.google.com/travel/flights?hl=en&gl=pk&curr=PKR",
             use_container_width=True,
         )
         st.markdown("#### Check directly with an airline")
