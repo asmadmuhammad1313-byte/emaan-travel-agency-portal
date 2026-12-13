@@ -348,12 +348,11 @@ with search_tab:
                                 if isinstance(total_minutes, (int, float)) else "Duration unavailable"
                             )
                             with st.container(border=True):
-                                result_columns = st.columns([3, 1])
-                                result_columns[0].markdown(f"**{' / '.join(airlines) or 'Airline not listed'}**")
-                                result_columns[0].write(f"{first_departure} → {last_arrival} · {stops} stop(s) · {duration}")
-                                result_columns[1].metric("Approx. fare", f"PKR {offer['price']:,.0f}")
+                                st.markdown(f"**{' / '.join(airlines) or 'Airline not listed'}**")
+                                st.write(f"{first_departure} → {last_arrival} · {stops} stop(s) · {duration}")
+                                st.markdown(f"**Approx. fare: PKR {offer['price']:,.0f}**")
                                 if segments:
-                                    result_columns[0].caption(" · ".join(
+                                    st.caption(" · ".join(
                                         f"{segment.get('flight_number', '')} {segment.get('departure_airport', {}).get('id', '')}–{segment.get('arrival_airport', {}).get('id', '')}".strip()
                                         for segment in segments
                                     ))
