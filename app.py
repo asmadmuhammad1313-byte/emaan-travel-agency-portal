@@ -410,7 +410,7 @@ with search_tab:
                                                 if isinstance(price, (int, float)):
                                                     label += f" · PKR {price:,.0f}"
                                                 st.markdown(
-                                                    '<a href="' + escape(booking_option["url"], quote=True) + '" target="_self" '
+                                                    '<a href="' + escape(booking_option["url"], quote=True) + '" target="_blank" rel="noopener noreferrer" '
                                                     'style="display:block;text-align:center;padding:.65rem 1rem;margin-top:.4rem;'
                                                     'border:1px solid #117c78;border-radius:.5rem;color:#117c78;font-weight:600;">'
                                                     + escape(label) + '</a>',
@@ -422,14 +422,14 @@ with search_tab:
                                     st.caption("No direct booking link was provided for this fare.")
                                 if google_flights_url:
                                     st.markdown(
-                                        '<a href="' + escape(google_flights_url, quote=True) + '" target="_self" '
+                                        '<a href="' + escape(google_flights_url, quote=True) + '" target="_blank" rel="noopener noreferrer" '
                                         'style="display:block;text-align:center;padding:.65rem 1rem;margin-top:.5rem;'
                                         'border:1px solid #117c78;border-radius:.5rem;color:#117c78;font-weight:600;">'
                                         'Open these flights in Google Flights</a>',
                                         unsafe_allow_html=True,
                                     )
                         if google_flights_url:
-                            st.caption("Google Flights opens the matching route and dates. Select the same airline and times there, then continue to the seller to finish booking.")
+                            st.caption("This opens in a new browser tab, so your portal stays open. Google Flights opens the matching route and dates; select the same airline and times there to continue to the seller.")
                         st.warning("Prices and seats can change. Confirm the final fare, baggage, taxes, and booking terms with your supplier before quoting or buying.")
 
         st.link_button(
