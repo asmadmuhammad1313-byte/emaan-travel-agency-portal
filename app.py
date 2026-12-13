@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 import os
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlparse
 
 import requests
 import streamlit as st
@@ -48,6 +48,7 @@ def init_state() -> None:
     st.session_state.setdefault("quotes", [])
     st.session_state.setdefault("live_results", None)
     st.session_state.setdefault("live_request_key", None)
+    st.session_state.setdefault("booking_links", {})
 
 
 init_state()
@@ -126,6 +127,46 @@ def search_live_flights(
     if search["return"]:
         params["return_date"] = search["return"].isoformat()
     return serpapi_get(params, api_key)
+
+
+def find_booking_options(booking_token: str, api_key: str) -> list[dict]:
+    payload = serpapi_get(
+        {
+            "engine": "google_flights",
+            "booking_token": booking_token,
+            "currency": "PKR",
+            "gl": "pk",
+            "hl": "en",
+        },
+        api_key,
+    )
+    return payload.get("booking_options", [])
+
+
+def resolve_booking_url(booking_request: dict) -> str:
+    """Resolve Google's booking redirect without accepting arbitrary target URLs."""
+    url = str(booking_request.get("url", ""))
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in {"google.com", "www.google.com"}:
+        return ""
+    post_data = booking_request.get("post_data")
+    try:
+        if post_data:
+            response = requests.post(
+                url,
+                data=str(post_data),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=20,
+                allow_redirects=True,
+            )
+        else:
+            response = requests.get(url, timeout=20, allow_redirects=True)
+        final_url = urlparse(response.url)
+        if response.ok and final_url.scheme == "https":
+            return response.url
+    except requests.RequestException:
+        pass
+    return ""
 
 st.markdown(
     """
@@ -287,7 +328,7 @@ with search_tab:
                         st.warning("No flight prices were returned for this route and date. Try another date or airport.")
                     else:
                         st.markdown(f"#### {len(offers)} flight options · lowest fare first")
-                        for offer in offers:
+                        for offer_index, offer in enumerate(offers):
                             segments = offer.get("flights", [])
                             airlines = list(dict.fromkeys(
                                 segment.get("airline", "Airline") for segment in segments
@@ -310,6 +351,68 @@ with search_tab:
                                         f"{segment.get('flight_number', '')} {segment.get('departure_airport', {}).get('id', '')}–{segment.get('arrival_airport', {}).get('id', '')}".strip()
                                         for segment in segments
                                     ))
+                                booking_token = offer.get("booking_token")
+                                if booking_token:
+                                    if st.button(
+                                        "Find booking links",
+                                        key=f"find_booking_{offer_index}",
+                                    ):
+                                        with st.spinner("Getting seller booking options..."):
+                                            try:
+                                                booking_options = find_booking_options(
+                                                    str(booking_token), api_key
+                                                )
+                                                resolved_options = []
+                                                for booking_option in booking_options:
+                                                    separate = booking_option.get("separate_tickets", False)
+                                                    parts = (
+                                                        [("Departing", booking_option.get("departing")),
+                                                         ("Returning", booking_option.get("returning"))]
+                                                        if separate
+                                                        else [("Book together", booking_option.get("together"))]
+                                                    )
+                                                    for part_label, part in parts:
+                                                        if not isinstance(part, dict):
+                                                            continue
+                                                        booking_request = part.get("booking_request", {})
+                                                        booking_url = resolve_booking_url(booking_request)
+                                                        if booking_url:
+                                                            resolved_options.append({
+                                                                "seller": str(part.get("book_with", "Booking provider")),
+                                                                "price": part.get("price"),
+                                                                "label": part_label,
+                                                                "url": booking_url,
+                                                            })
+                                                st.session_state.booking_links[str(booking_token)] = {
+                                                    "options": resolved_options,
+                                                    "found": bool(booking_options),
+                                                }
+                                            except ValueError as exc:
+                                                st.session_state.booking_links[str(booking_token)] = {
+                                                    "error": str(exc)
+                                                }
+
+                                    booking_result = st.session_state.booking_links.get(str(booking_token))
+                                    if booking_result and booking_result.get("error"):
+                                        st.error(booking_result["error"])
+                                    elif booking_result:
+                                        if booking_result.get("options"):
+                                            st.caption("Choose a seller to continue. Check the final fare and passenger details on their site.")
+                                            for option_index, booking_option in enumerate(booking_result["options"]):
+                                                price = booking_option.get("price")
+                                                label = f"{booking_option['label']}: {booking_option['seller']}"
+                                                if isinstance(price, (int, float)):
+                                                    label += f" · PKR {price:,.0f}"
+                                                st.link_button(
+                                                    label,
+                                                    booking_option["url"],
+                                                    key=f"open_booking_{offer_index}_{option_index}",
+                                                    use_container_width=True,
+                                                )
+                                        else:
+                                            st.info("No direct seller booking link was returned for this fare. Use the Google Flights results link below to continue.")
+                                else:
+                                    st.caption("No direct booking link was provided for this fare.")
                         google_flights_url = live_results.get("search_metadata", {}).get("google_flights_url")
                         if google_flights_url:
                             st.link_button("Open these results in Google Flights", google_flights_url, use_container_width=True)
