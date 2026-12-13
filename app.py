@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+import os
 from urllib.parse import quote_plus
 
+import requests
 import streamlit as st
 
 
@@ -44,9 +46,85 @@ st.markdown(
 def init_state() -> None:
     st.session_state.setdefault("search", None)
     st.session_state.setdefault("quotes", [])
+    st.session_state.setdefault("live_results", None)
 
 
 init_state()
+
+
+def get_serpapi_key() -> str:
+    try:
+        secret = st.secrets.get("SERPAPI_API_KEY", "")
+    except Exception:
+        secret = ""
+    return str(secret or os.getenv("SERPAPI_API_KEY", "")).strip()
+
+
+def serpapi_get(params: dict[str, object], api_key: str) -> dict:
+    request_params = {**params, "api_key": api_key}
+    try:
+        response = requests.get(
+            "https://serpapi.com/search.json", params=request_params, timeout=30
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except requests.Timeout as exc:
+        raise ValueError("The flight search took too long. Please try again.") from exc
+    except requests.HTTPError as exc:
+        if response.status_code == 429:
+            raise ValueError("The SerpApi monthly search limit may have been reached.") from exc
+        if response.status_code in (401, 403):
+            raise ValueError("SerpApi did not accept the API key. Check the Streamlit secret.") from exc
+        raise ValueError("SerpApi could not complete the request. Please try again later.") from exc
+    except requests.RequestException as exc:
+        raise ValueError("Could not connect to SerpApi. Please try again later.") from exc
+    except ValueError as exc:
+        raise ValueError("SerpApi returned an unreadable response.") from exc
+
+    if payload.get("error"):
+        raise ValueError(str(payload["error"]))
+    return payload
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_location_suggestions(query: str, api_key: str) -> list[dict]:
+    payload = serpapi_get(
+        {"engine": "google_flights_autocomplete", "q": query, "gl": "pk", "hl": "en"},
+        api_key,
+    )
+    return payload.get("suggestions", [])
+
+
+def location_label(location: dict) -> str:
+    airport_ids = ", ".join(
+        airport.get("id", "") for airport in location.get("airports", []) if airport.get("id")
+    )
+    suffix = f" · Airports: {airport_ids}" if airport_ids else ""
+    description = location.get("description", "")
+    return f"{location.get('name', 'Location')} — {description}{suffix}"
+
+
+def search_live_flights(
+    search: dict, origin_id: str, destination_id: str, api_key: str
+) -> dict:
+    cabin_codes = {"Economy": 1, "Premium economy": 2, "Business": 3, "First": 4}
+    params: dict[str, object] = {
+        "engine": "google_flights",
+        "departure_id": origin_id,
+        "arrival_id": destination_id,
+        "outbound_date": search["depart"].isoformat(),
+        "type": 1 if search["return"] else 2,
+        "adults": search["adults"],
+        "children": search["children"],
+        "travel_class": cabin_codes.get(search["cabin"], 1),
+        "currency": "PKR",
+        "gl": "pk",
+        "hl": "en",
+        "sort_by": 2,
+    }
+    if search["return"]:
+        params["return_date"] = search["return"].isoformat()
+    return serpapi_get(params, api_key)
 
 st.markdown(
     """
@@ -64,10 +142,11 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.markdown(
-    '<div class="trust-note"><b>Fare accuracy:</b> Live airline prices are not connected yet. This portal will not invent ticket prices. Confirm availability, baggage, taxes, fare rules, and ticketing terms with your supplier before quoting or buying.</div>',
-    unsafe_allow_html=True,
-)
+if get_serpapi_key():
+    fare_note = '<div class="trust-note"><b>Fare accuracy:</b> Live search is enabled through SerpApi / Google Flights. These are search fares, not a ticket or guaranteed agency wholesale price. Confirm availability, baggage, taxes, and final fare with the booking supplier.</div>'
+else:
+    fare_note = '<div class="trust-note"><b>Setup needed:</b> Add your SerpApi key to Streamlit Secrets to enable live flight prices. Never add the key to GitHub or share it in chat.</div>'
+st.markdown(fare_note, unsafe_allow_html=True)
 
 summary = st.columns(3)
 for col, label, value in zip(
@@ -127,7 +206,8 @@ with search_tab:
                 "cabin": cabin,
                 "route": f"{origin.strip()} → {destination.strip()}",
             }
-            st.success("Route saved. Open a fare search below, then record actual supplier offers in Compare supplier quotes.")
+            st.session_state.live_results = None
+            st.success("Route saved. Choose the matching cities below, then search live fares.")
 
     current = st.session_state.search
     if current:
@@ -138,6 +218,86 @@ with search_tab:
             f"{current['adults']} adults, {current['children']} children, {current['cabin']}"
         )
         st.markdown(f"**Current request:** {current['route']} · {current['depart'].strftime('%d %b %Y')}{return_text}")
+        api_key = get_serpapi_key()
+        if not api_key:
+            st.info('To enable live prices, open Streamlit → Manage app → Settings → Secrets and add: `SERPAPI_API_KEY = "your_key"`.')
+        else:
+            try:
+                with st.spinner("Finding matching cities and airports..."):
+                    origin_suggestions = get_location_suggestions(current["origin"], api_key)
+                    destination_suggestions = get_location_suggestions(current["destination"], api_key)
+            except ValueError as exc:
+                st.error(str(exc))
+                origin_suggestions, destination_suggestions = [], []
+
+            if not origin_suggestions or not destination_suggestions:
+                st.warning("No matching airport or city was found. Try an airport code such as ISB, LHE, or DXB.")
+            else:
+                st.caption("Select the correct locations. A live search uses one SerpApi request; new city lookups may use two more requests.")
+                location_columns = st.columns(2)
+                origin_labels = {location_label(item): item for item in origin_suggestions}
+                destination_labels = {location_label(item): item for item in destination_suggestions}
+                selected_origin_label = location_columns[0].selectbox(
+                    "Departure city / airport", list(origin_labels), key="serpapi_origin_choice"
+                )
+                selected_destination_label = location_columns[1].selectbox(
+                    "Arrival city / airport", list(destination_labels), key="serpapi_destination_choice"
+                )
+
+                if st.button("Search live flight prices", type="primary", use_container_width=True):
+                    origin_id = str(origin_labels[selected_origin_label].get("id", ""))
+                    destination_id = str(destination_labels[selected_destination_label].get("id", ""))
+                    if not origin_id or not destination_id:
+                        st.error("The selected location did not include a usable airport or city code.")
+                    else:
+                        try:
+                            with st.spinner("Searching Google Flights prices..."):
+                                st.session_state.live_results = search_live_flights(
+                                    current, origin_id, destination_id, api_key
+                                )
+                        except ValueError as exc:
+                            st.session_state.live_results = None
+                            st.error(str(exc))
+
+                live_results = st.session_state.live_results
+                if live_results:
+                    offers = live_results.get("best_flights", []) + live_results.get("other_flights", [])
+                    offers = sorted(
+                        [offer for offer in offers if isinstance(offer.get("price"), (int, float))],
+                        key=lambda offer: offer["price"],
+                    )
+                    if not offers:
+                        st.warning("No flight prices were returned for this route and date. Try another date or airport.")
+                    else:
+                        st.markdown(f"#### {len(offers)} flight options · lowest fare first")
+                        for offer in offers:
+                            segments = offer.get("flights", [])
+                            airlines = list(dict.fromkeys(
+                                segment.get("airline", "Airline") for segment in segments
+                            ))
+                            stops = max(len(segments) - 1, 0)
+                            first_departure = segments[0].get("departure_airport", {}).get("time", "") if segments else ""
+                            last_arrival = segments[-1].get("arrival_airport", {}).get("time", "") if segments else ""
+                            total_minutes = offer.get("total_duration")
+                            duration = (
+                                f"{int(total_minutes) // 60}h {int(total_minutes) % 60}m"
+                                if isinstance(total_minutes, (int, float)) else "Duration unavailable"
+                            )
+                            with st.container(border=True):
+                                result_columns = st.columns([3, 1])
+                                result_columns[0].markdown(f"**{' / '.join(airlines) or 'Airline not listed'}**")
+                                result_columns[0].write(f"{first_departure} → {last_arrival} · {stops} stop(s) · {duration}")
+                                result_columns[1].metric("Approx. fare", f"PKR {offer['price']:,.0f}")
+                                if segments:
+                                    result_columns[0].caption(" · ".join(
+                                        f"{segment.get('flight_number', '')} {segment.get('departure_airport', {}).get('id', '')}–{segment.get('arrival_airport', {}).get('id', '')}".strip()
+                                        for segment in segments
+                                    ))
+                        google_flights_url = live_results.get("search_metadata", {}).get("google_flights_url")
+                        if google_flights_url:
+                            st.link_button("Open these results in Google Flights", google_flights_url, use_container_width=True)
+                        st.warning("Prices and seats can change. Confirm the final fare, baggage, taxes, and booking terms with your supplier before quoting or buying.")
+
         st.link_button(
             "Open Google Flights search",
             "https://www.google.com/travel/flights?q=" + quote_plus(search_query),
@@ -155,7 +315,7 @@ with search_tab:
         airline_columns = st.columns(len(airline_sites))
         for column, (airline, url) in zip(airline_columns, airline_sites):
             column.link_button(airline, url, use_container_width=True)
-        st.info("External search prices are estimates. They are not ticket inventory or a booking. Verify the final price and book through your authorized supplier.")
+        st.info("This portal compares search prices only. It does not reserve seats or issue tickets; book through your authorized supplier.")
 
 with quotes_tab:
     st.subheader("Compare actual supplier offers")
@@ -215,10 +375,13 @@ with setup_tab:
         - Does your agreement allow ticket issuance, cancellations, changes, and refunds through the API?
         - Which markets, airlines, payment method, and currency are supported?
 
-        Never put API keys in a public GitHub repository or send passwords in chat. Once the supplier is known, its credentials should be stored in the hosting provider's private secrets settings.
+        **SerpApi setup:** In Streamlit, open **Manage app → Settings → Secrets** and add `SERPAPI_API_KEY = "your_key_here"`. Keep the key private: do not put it in GitHub or send it in chat.
+
+        SerpApi supplies Google Flights search results for fare comparison. It does not issue tickets or provide negotiated wholesale fares. Confirm each fare and availability with the supplier before quoting or buying.
         """
     )
-    st.warning("Amadeus Self-Service production booking requires an eligible market and a consolidator contract for ticket issuance. Skyscanner API access requires partnership approval and is intended to send travellers to booking partners. Neither creates guaranteed 'very low' negotiated fares by itself.")
+    st.warning("Search results are indicative and may change before booking. This portal is not connected to an airline ticketing or wholesaler booking system.")
 
 st.divider()
 st.caption("Emaan Travel Agency · Umer Farooq · Search and quotes only until an approved supplier is connected.")
+
