@@ -174,7 +174,7 @@ search_tab, quotes_tab, setup_tab = st.tabs(
 
 with search_tab:
     st.subheader("Search flight options")
-    st.caption("Enter the route and dates your customer requested. For now, search opens a flight comparison site; fares must be checked with the issuing supplier.")
+    st.caption("Enter the route and dates, save the request, choose the matching cities or airports, then search live fares.")
     with st.form("flight_search", clear_on_submit=False):
         a, b = st.columns(2)
         origin = a.text_input("From city / airport", placeholder="Islamabad or ISB")
