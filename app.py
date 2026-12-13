@@ -330,9 +330,15 @@ with search_tab:
                     if not offers:
                         st.warning("No flight prices were returned for this route and date. Try another date or airport.")
                     else:
-                        google_flights_url = live_results.get("search_metadata", {}).get("google_flights_url")
-                        if urlparse(str(google_flights_url or "")).hostname not in {"google.com", "www.google.com"}:
-                            google_flights_url = None
+                        google_query = (
+                            f"Flights from {selected_origin_id} to {selected_destination_id} "
+                            f"on {current['depart'].isoformat()}"
+                        )
+                        if current["return"]:
+                            google_query += f" returning {current['return'].isoformat()}"
+                        google_flights_url = (
+                            "https://www.google.com/travel/flights?q=" + quote_plus(google_query)
+                        )
                         st.markdown(f"#### {len(offers)} flight options · lowest fare first")
                         for offer_index, offer in enumerate(offers):
                             segments = offer.get("flights", [])
